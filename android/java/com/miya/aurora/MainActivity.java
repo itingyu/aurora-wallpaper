@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
     private LinearLayout btnRow;
     private LinearLayout newsRow;
     private TextView newsBtn;
+    private TextView overlayTip;
     private LinearLayout colBox;
     private FrameLayout rootBox;
     private boolean previewFull = false;
@@ -229,6 +230,25 @@ public class MainActivity extends Activity {
         newsRow.addView(newsBtn, nl2);
         refreshNewsBtn();
 
+        // 桌面双击弹框要从句壁纸（后台）拉起 Activity，Android 14+ 得有可见窗口 → 需要「显示在其他应用上层」权限
+        overlayTip = new TextView(this);
+        overlayTip.setText("桌面双击弹框：还需开启「显示在其他应用上层」权限，点此设置");
+        overlayTip.setGravity(Gravity.CENTER);
+        overlayTip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        overlayTip.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        overlayTip.setTextColor(0xFFFFD479);
+        overlayTip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openOverlaySettings();
+            }
+        });
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        olp.topMargin = dp(8);
+        col.addView(overlayTip, olp);
+        refreshOverlayTip();
+
         // 主操作：设为动态壁纸
         primaryBtn = new TextView(this);
         primaryBtn.setText("设为动态壁纸");
@@ -364,6 +384,33 @@ public class MainActivity extends Activity {
         final boolean on = StockApi.loadNewsOn(this);
         newsBtn.setText(on ? "新闻：开" : "新闻：关");
         newsBtn.setTextColor(on ? 0xFFE6F0FA : 0xFF8C97A6);
+    }
+
+    /** 已经有「显示在其他应用上层」权限就把那行提示藏起来。 */
+    private void refreshOverlayTip() {
+        if (overlayTip == null) return;
+        boolean ok;
+        try {
+            ok = android.provider.Settings.canDrawOverlays(this);
+        } catch (Throwable t) {
+            ok = false;
+        }
+        overlayTip.setVisibility(ok ? View.GONE : View.VISIBLE);
+    }
+
+    /** 跳到系统的「显示在其他应用上层」开关；老系统/改过的系统跳不到就退到应用详情页。 */
+    private void openOverlaySettings() {
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Throwable t) {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void refreshChartBtn() {
@@ -504,6 +551,7 @@ public class MainActivity extends Activity {
         preview.setUiMode(StockApi.loadUiMode(this));
         preview.setNewsEnabled(StockApi.loadNewsOn(this));
         refreshNewsBtn();
+        refreshOverlayTip();
         // 提前预热全市场名称表（股票+ETF），弹框搜索时不再等初次下载
         StockSearch.ensureSearchUniverse(this, null);
         refreshCompactBtn();

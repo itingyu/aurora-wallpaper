@@ -553,28 +553,7 @@ public class AuroraWallpaperService extends WallpaperService {
         private void openStockPage() {
             Intent i = new Intent(AuroraWallpaperService.this, QuickAddActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            try {
-                startActivity(i);
-                Diag.log(getApplicationContext(), "openStockPage startActivity ok");
-            } catch (Exception e) {
-                Diag.log(getApplicationContext(), "startActivity failed: " + e);
-            }
-            try {
-                PendingIntent pi = PendingIntent.getActivity(AuroraWallpaperService.this, 31, i,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                if (Build.VERSION.SDK_INT >= 34) {
-                    android.app.ActivityOptions opts = android.app.ActivityOptions.makeBasic();
-                    opts.setPendingIntentBackgroundActivityStartMode(
-                            android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
-                    pi.send(AuroraWallpaperService.this, 0, null, null, null, null, opts.toBundle());
-                    Diag.log(getApplicationContext(), "openStockPage pi sent (34+)");
-                } else {
-                    pi.send();
-                    Diag.log(getApplicationContext(), "openStockPage pi sent");
-                }
-            } catch (Exception e) {
-                Diag.log(getApplicationContext(), "pi send failed: " + e);
-            }
+            DialogLaunch.go(getApplicationContext(), i, 31, "stockPage");
         }
 
         /** 双击个股页卡片的迷你图 → 放大框（StockMiniActivity：6 个指标 + 放大迷你图）。 */
@@ -594,26 +573,7 @@ public class AuroraWallpaperService extends WallpaperService {
             i.putExtra("c", q.code == null ? "" : q.code);
             i.putExtra("p", StockMiniActivity.saveMini(getApplicationContext(), bmp));
             i.putExtra("s", StockMiniActivity.statsOf(q));
-            try {
-                startActivity(i);
-                Diag.log(getApplicationContext(), "openStockMiniDialog ok idx=" + idx);
-            } catch (Exception e) {
-                Diag.log(getApplicationContext(), "openStockMiniDialog failed: " + e);
-                try {
-                    PendingIntent pi = PendingIntent.getActivity(AuroraWallpaperService.this, 53, i,
-                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                    if (Build.VERSION.SDK_INT >= 34) {
-                        android.app.ActivityOptions opts = android.app.ActivityOptions.makeBasic();
-                        opts.setPendingIntentBackgroundActivityStartMode(
-                                android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
-                        pi.send(AuroraWallpaperService.this, 0, null, null, null, null, opts.toBundle());
-                    } else {
-                        pi.send();
-                    }
-                } catch (Exception e2) {
-                    Diag.log(getApplicationContext(), "openStockMiniDialog pi failed: " + e2);
-                }
-            }
+            DialogLaunch.go(getApplicationContext(), i, 53, "stockMini idx=" + idx);
         }
 
         /** 双击行业板块/概念板块 → 榜单框（BoardRankActivity，横式条形对比图）。 */
@@ -623,26 +583,7 @@ public class AuroraWallpaperService extends WallpaperService {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
             i.putExtra("k", concept ? "con" : "ind");
             i.putExtra("fb", renderer.boardFallback(concept));
-            try {
-                startActivity(i);
-                Diag.log(getApplicationContext(), "openBoardDialog ok " + (concept ? "con" : "ind"));
-            } catch (Exception e) {
-                Diag.log(getApplicationContext(), "openBoardDialog failed: " + e);
-                try {
-                    PendingIntent pi = PendingIntent.getActivity(AuroraWallpaperService.this, 47, i,
-                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                    if (Build.VERSION.SDK_INT >= 34) {
-                        android.app.ActivityOptions opts = android.app.ActivityOptions.makeBasic();
-                        opts.setPendingIntentBackgroundActivityStartMode(
-                                android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
-                        pi.send(AuroraWallpaperService.this, 0, null, null, null, null, opts.toBundle());
-                    } else {
-                        pi.send();
-                    }
-                } catch (Exception e2) {
-                    Diag.log(getApplicationContext(), "openBoardDialog pi failed: " + e2);
-                }
-            }
+            DialogLaunch.go(getApplicationContext(), i, 47, "board " + (concept ? "con" : "ind"));
         }
 
         /** 资讯模式点要闻 → 弹框看内容（NewsDialogActivity，透明 Dialog 主题，不离开锁屏）。 */
@@ -654,27 +595,7 @@ public class AuroraWallpaperService extends WallpaperService {
             i.putExtra("u", it.url == null ? "" : it.url);
             i.putExtra("b", it.body == null ? "" : it.body);
             i.putExtra("ts", it.ts);
-            try {
-                startActivity(i);
-                Diag.log(getApplicationContext(), "openNewsDialog ok " + i.getStringExtra("t"));
-            } catch (Exception e) {
-                Diag.log(getApplicationContext(), "openNewsDialog failed: " + e);
-                try {
-                    PendingIntent pi = PendingIntent.getActivity(AuroraWallpaperService.this, 33, i,
-                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                    if (Build.VERSION.SDK_INT >= 34) {
-                        android.app.ActivityOptions opts = android.app.ActivityOptions.makeBasic();
-                        opts.setPendingIntentBackgroundActivityStartMode(
-                                android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
-                        pi.send(AuroraWallpaperService.this, 0, null, null, null, null, opts.toBundle());
-                    } else {
-                        pi.send();
-                    }
-                    Diag.log(getApplicationContext(), "openNewsDialog pi sent");
-                } catch (Exception e2) {
-                    Diag.log(getApplicationContext(), "openNewsDialog pi failed: " + e2);
-                }
-            }
+            DialogLaunch.go(getApplicationContext(), i, 33, "news " + i.getStringExtra("t"));
         }
 
         @Override
