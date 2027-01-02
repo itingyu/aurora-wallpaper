@@ -12,7 +12,9 @@ final class AuroraSnapshot {
     boolean preopenStale;
     String[] stats;
     float prevClose;
-    int brUp = -1, brFlat = -1, brDown = -1, brLimitUp = -1, brLimitDown = -1;
+    int brUp = -1, brFlat = -1, brDown = -1;
+    /** 情绪 / 行业榜 / 概念榜 各自的更新时间：恢复后判断「还新不新鲜」用。 */
+    long brAt, secAt, conAt;
     /** 这份快照的写入（更新）时间（毫秒）：闭市后判断「是不是收盘之后抓的」用。 */
     long at;
     StockApi.Quote[] indexGrid;
@@ -254,14 +256,12 @@ final class AuroraSnapshot {
                 o.put("stats", a);
             }
             if (prevClose > 0f) o.put("pc", (double) prevClose);
-            if (brUp >= 0) {
+            if (brAt > 0L || brUp >= 0) {      // 涨跌家数缺、只有涨停/跌停时也存
                 org.json.JSONObject b = new org.json.JSONObject();
                 b.put("u", brUp);
                 b.put("f", brFlat);
                 b.put("d", brDown);
-                b.put("lu", brLimitUp);
-                b.put("ld", brLimitDown);
-
+                if (brAt > 0L) b.put("at", brAt);
                 o.put("br", b);
             }
             o.put("at", at);
@@ -269,6 +269,8 @@ final class AuroraSnapshot {
             if (indexLive != null) o.put("iq", qLine(indexLive));
             if (sectorList != null) o.put("sec", secArr(sectorList));
             if (conceptList != null) o.put("con", secArr(conceptList));
+            if (secAt > 0L) o.put("secAt", secAt);
+            if (conAt > 0L) o.put("conAt", conAt);
             if (watchList != null) o.put("wq", qArr(watchList));
             if (!trendById.isEmpty()) o.put("wtrm", f2Map(trendById));
             if (!maById.isEmpty()) o.put("wmam", f2Map(maById));
@@ -337,8 +339,7 @@ final class AuroraSnapshot {
                 s.brUp = b.optInt("u", -1);
                 s.brFlat = b.optInt("f", -1);
                 s.brDown = b.optInt("d", -1);
-                s.brLimitUp = b.optInt("lu", -1);
-                s.brLimitDown = b.optInt("ld", -1);
+                s.brAt = b.optLong("at", 0L);
 
             }
             s.at = o.optLong("at", 0L);
@@ -347,6 +348,8 @@ final class AuroraSnapshot {
             if (iqLine != null) s.indexLive = qFrom(iqLine);
             s.sectorList = secArrFrom(o.optJSONArray("sec"));
             s.conceptList = secArrFrom(o.optJSONArray("con"));
+            s.secAt = o.optLong("secAt", 0L);
+            s.conAt = o.optLong("conAt", 0L);
             s.watchList = qArrFrom(o.optJSONArray("wq"));
             s.trendById = f2MapFrom(o.optJSONObject("wtrm"));
             s.maById = f2MapFrom(o.optJSONObject("wmam"));

@@ -102,6 +102,14 @@ final class StockHttp {
     }
 
     static String httpGetText(String urlStr, String referer, boolean gbk) throws IOException {
+        return httpGetText(urlStr, referer, gbk, null);
+    }
+
+    /**
+     * 同 httpGetText，另带一组额外请求头（"K","V" 成对）。
+     * 东财那类接口只给 UA 不像浏览器，补上 Origin / Sec-Fetch-* 才和网页端发出的请求一致。
+     */
+    static String httpGetText(String urlStr, String referer, boolean gbk, String[] extra) throws IOException {
         HTTP_COUNT.incrementAndGet();
         IOException last = null;
         // 重试次数 3 -> 2，失败后的等待拉长（0.9~1.4s），避免失败时越打越凶
@@ -115,7 +123,7 @@ final class StockHttp {
                 }
             }
             try {
-                return httpGetOnce(urlStr, referer, gbk);
+                return httpGetOnce(urlStr, referer, gbk, extra);
             } catch (HttpStatusException he) {
                 last = he;
                 if (he.code != 429 && he.code != 503) throw he;   // 501/404/403 直接失败，不重试
@@ -133,6 +141,10 @@ final class StockHttp {
     }
 
     static String httpGetOnce(String urlStr, String referer, boolean gbk) throws IOException {
+        return httpGetOnce(urlStr, referer, gbk, null);
+    }
+
+    static String httpGetOnce(String urlStr, String referer, boolean gbk, String[] extra) throws IOException {
         final String host = hostOf(urlStr);
         pace(host);
         HttpURLConnection conn = null;
@@ -148,6 +160,11 @@ final class StockHttp {
             conn.setRequestProperty("Connection", "close");
             String rf = referer != null ? referer : defaultReferer(host);
             if (rf != null) conn.setRequestProperty("Referer", rf);
+            if (extra != null) {
+                for (int i = 0; i + 1 < extra.length; i += 2) {
+                    conn.setRequestProperty(extra[i], extra[i + 1]);
+                }
+            }
             int code = conn.getResponseCode();
             if (code != 200) throw new HttpStatusException(code);
             InputStream in = conn.getInputStream();

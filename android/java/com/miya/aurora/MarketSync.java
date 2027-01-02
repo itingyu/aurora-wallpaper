@@ -49,7 +49,7 @@ final class MarketSync {
 
     /**
      * 画面缺数据时的自动补拉（闭市也补：新加的自选还没 K 线、切到五日主图/迷你图没数据、上次抓失败）。
-     * 20 秒最多一次、同一处最多连着补 4 次（补到即停，拉不到也不会死循环）；手动刷新/切图会清零。
+     * 20 秒最多一次、同一处最多补 1 次（补到即停，拉不到就等下一次手动刷新/切图）；手动刷新/切图会清零。
      */
     static boolean passMissing(Context ctx, AuroraRenderer r, Object lock, Runnable onApplied) {
         if (ctx == null || r == null) return false;
@@ -59,7 +59,7 @@ final class MarketSync {
                 return false;
             }
             final long now = System.currentTimeMillis();
-            if (now - lastMissingAt < 20000L || missingTries >= 4) return false;
+            if (now - lastMissingAt < 20000L || missingTries >= 1) return false;
             lastMissingAt = now;
             missingTries++;
             // 缺口可能是上一次抓失败但节流还没到：这几类节流先清掉，不然这次补拉也不会去抓
@@ -75,7 +75,7 @@ final class MarketSync {
 
     /** 连续补拉次数用完了（调用方据此别再空转）。 */
     static boolean missingExhausted() {
-        return missingTries >= 4;
+        return missingTries >= 1;
     }
 
     /** 手动刷新/切图时重新允许补拉。 */
@@ -386,7 +386,11 @@ final class MarketSync {
                 public void run() {
                     try {
                         float[] tr = StockApi.fetchTrendCached("sh000001");
-                        if (tr == null || tr.length <= 1) tr = StockApi.loadIndexTrend(ctx);
+                        if (tr != null && tr.length > 1) {
+                            StockApi.saveIndexTrend(ctx, tr);        // 落盘（带更新时间），供下次接口失败时兜底
+                        } else if (TtlCache.freshAt(StockApi.loadIndexTrendAt(ctx), StockApi.TTL_SLOW)) {
+                            tr = StockApi.loadIndexTrend(ctx);      // 兜底只用还新鲜的那份
+                        }
                         if (tr == null || tr.length <= 1 || indexStale) return;
                         synchronized (lock) {
                             r.setTrend(tr, indexPct);
@@ -580,7 +584,9 @@ final class MarketSync {
         final long nowMs = System.currentTimeMillis();
         final boolean slowLack = r.sectorList == null || r.sectorList.length < 3
                 || r.conceptList == null || r.conceptList.length < 3
-                || r.brUp < 0;
+                || !TtlCache.freshAt(r.secAt, StockApi.TTL_SLOW)
+                || !TtlCache.freshAt(r.conAt, StockApi.TTL_SLOW)
+                || !TtlCache.freshAt(r.brAt, StockApi.TTL_SLOW);
         final boolean forceSlow = slowForced;
         slowForced = false;
         final boolean slowDue = StockCalendar.isTradingSession() || slowLack || forceSlow;
@@ -759,6 +765,10 @@ final class MarketSync {
 
         if (wrote) dropLegacyBoardKeys(ctx);      // 新 key 写好了，旧 key（全量单 key 时代）清掉
 
+        // 落盘时间戳 = 这份数据真正的更新时间（刚抓的就是刚才写的时间）
+        final long secAt = firstAt(ctx, K_SEC_TOP, K_SEC_ALL);
+        final long conAt = firstAt(ctx, K_CON_TOP, K_CON_ALL);
+
         try {
             br = StockApi.fetchBreadth();
         } catch (Exception ignored) {
@@ -769,12 +779,16 @@ final class MarketSync {
         } else {
             br = StockApi.loadBreadth(ctx);
         }
+        Diag.log(ctx, "slow sec=" + (secTop == null ? 0 : secTop.size()) + " secAt=" + secAt
+                + " con=" + (conTop == null ? 0 : conTop.size()) + " conAt=" + conAt
+                + " br=" + (br == null ? "null" : (br.up + "/" + br.down))
+                + " brAt=" + (br == null ? 0 : br.at));
         if (lock != null) {
             synchronized (lock) {
-                applySlow(r, secTop, conTop, br);
+                applySlow(r, secTop, secAt, conTop, conAt, br);
             }
         } else {
-            applySlow(r, secTop, conTop, br);
+            applySlow(r, secTop, secAt, conTop, conAt, br);
         }
         if (fresh) lastSlowOk = System.currentTimeMillis();
         if (onApplied != null) {
@@ -808,12 +822,21 @@ final class MarketSync {
         }
     }
 
-    private static void applySlow(AuroraRenderer r, List<StockApi.Sector> secs,
-                                  List<StockApi.Sector> cons, StockApi.Breadth br) {
-        if (secs != null && !secs.isEmpty()) r.setSectors(secs);
-        if (cons != null && !cons.isEmpty()) r.setConcepts(cons);
+    private static void applySlow(AuroraRenderer r, List<StockApi.Sector> secs, long secAt,
+                                  List<StockApi.Sector> cons, long conAt, StockApi.Breadth br) {
+        if (secs != null && !secs.isEmpty()) r.setSectors(secs, secAt);
+        if (cons != null && !cons.isEmpty()) r.setConcepts(cons, conAt);
         if (br != null) {
-            r.setBreadth(br.up, br.flat, br.down, br.limitUp, br.limitDown);
+            r.setBreadth(br.up, br.flat, br.down, br.at);
         }
+    }
+
+    /** 几个 key 里第一个有写入时间的（界面 6 条 → 全量 → 旧 key）。 */
+    private static long firstAt(Context ctx, String... keys) {
+        for (int i = 0; i < keys.length; i++) {
+            final long at = StockApi.cacheAt(ctx, keys[i]);
+            if (at > 0L) return at;
+        }
+        return 0L;
     }
 }

@@ -162,6 +162,7 @@ public class MainActivity extends Activity {
                 refreshCompactBtn();
                 preview.setUiMode(nm);
                 preview.invalidate();
+                ensureMarketData();          // 切到行情：按当前缓存时间判断缺口，缺什么补什么
             }
         });
         LinearLayout.LayoutParams s2 = new LinearLayout.LayoutParams(0, dp(46), 1f);

@@ -13,7 +13,7 @@ import static com.miya.aurora.Txt.barTone;
 /**
  * 市场情绪块：100% 堆叠占比条（涨 / 平 / 跌 三段）+ 柱内家数与占比 +
  * 柱上「涨停 / 平 / 跌停」标签（各自对齐对应色块，绝不重叠）。
- * 数据来自东财涨跌家数（f104/f105/f106，沪深京合计）与涨跌停池 tc。
+ * 数据只来自东财 ulist（f104/f105/f106，沪深京合计）；被限流时只留一行「涨跌家数暂缺」。
  */
 final class BlockBreadth implements Block {
 
@@ -25,9 +25,12 @@ final class BlockBreadth implements Block {
 
     @Override
     public void draw(Canvas canvas, Box box) {
-        if (r.brUp < 0) return;
+        final boolean hasCounts = r.brUp >= 0 && (r.brUp + r.brFlat + r.brDown) > 0;
+        if (!hasCounts) {
+            drawMissing(canvas, box);
+            return;
+        }
         final int total = r.brUp + r.brFlat + r.brDown;
-        if (total <= 0) return;
         final float w = r.w;
         final Paint tx = r.txt;
         final boolean scene = r.sceneActive();
@@ -64,34 +67,28 @@ final class BlockBreadth implements Block {
         canvas.drawText(String.format(Locale.US, "跌 %d  %.1f%%", r.brDown, r.brDown * 100f / total),
                 dnStart + segDown * 0.5f, inY, tx);
 
-        // 柱上：涨停（左）/ 平（夹在中间）/ 跌停（右）
+        // 柱上：平家数（对齐平盘色段）
         Txt.shadow(tx, scene, w, r.sceneShadowCol);
         tx.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         tx.setTextSize(w * 0.0240f);
-        final float labY = top - w * 0.009f;
-        final String sLu = String.format(Locale.US, "涨停 %d", r.brLimitUp);
-        final String sFl = String.format(Locale.US, "平 %d", r.brFlat);
-        final String sLd = String.format(Locale.US, "跌停 %d", r.brLimitDown);
-
-        tx.setTextAlign(Paint.Align.LEFT);
-        tx.setColor(UP_RED);
-        canvas.drawText(sLu, x0, labY, tx);
-        final float larGap = w * 0.014f;
-        final float luW = tx.measureText(sLu);
-        tx.setTextAlign(Paint.Align.RIGHT);
-        tx.setColor(DOWN_GREEN);
-        canvas.drawText(sLd, x1, labY, tx);
-        final float ldW = tx.measureText(sLd);
-        final float ldLeft = x1 - ldW;
-        final float flW = tx.measureText(sFl);
-        final float flatDesired = flatStart + segFlat * 0.5f;
-        final float flatMinC = x0 + luW + larGap + flW * 0.5f;
-        final float flatMaxC = ldLeft - larGap - flW * 0.5f;
-        float flatC = Math.max(flatMinC, Math.min(flatDesired, flatMaxC));
-        if (flatMaxC < flatMinC) flatC = ldLeft - larGap - flW * 0.5f;
         tx.setTextAlign(Paint.Align.CENTER);
         tx.setColor(0xFF9AA7B5);
-        canvas.drawText(sFl, flatC, labY, tx);
+        canvas.drawText(String.format(Locale.US, "平 %d", r.brFlat), flatStart + segFlat * 0.5f, top - w * 0.009f, tx);
+        tx.setTextAlign(Paint.Align.LEFT);
+    }
+
+    /** 涨跌家数缺（东财限流）：只留一行灰字，不画占比条。 */
+    private void drawMissing(Canvas canvas, Box box) {
+        final float w = r.w;
+        final Paint tx = r.txt;
+        Txt.shadow(tx, r.sceneActive(), w, r.sceneShadowCol);
+        tx.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        tx.setTextSize(w * 0.0240f);
+        final Paint.FontMetrics fm = tx.getFontMetrics();
+        tx.setTextAlign(Paint.Align.CENTER);
+        tx.setColor(0xFF8C98A6);
+        canvas.drawText("涨跌家数暂缺", (box.left + box.right) * 0.5f,
+                (box.top + box.bottom) * 0.5f - (fm.ascent + fm.descent) * 0.5f, tx);
         tx.setTextAlign(Paint.Align.LEFT);
     }
 }

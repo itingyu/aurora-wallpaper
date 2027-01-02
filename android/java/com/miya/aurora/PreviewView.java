@@ -147,9 +147,9 @@ public class PreviewView extends View {
         }
     }
 
-    public void setBreadth(int up, int flat, int down, int limitUp, int limitDown) {
+    public void setBreadth(int up, int flat, int down) {
         synchronized (lock) {
-            renderer.setBreadth(up, flat, down, limitUp, limitDown);
+            renderer.setBreadth(up, flat, down);
             invalidate();
         }
     }
@@ -467,7 +467,8 @@ public class PreviewView extends View {
                 }
                 final int boardKind = renderer.boardTap(rx, ry);
                 if (boardKind != 0) {
-                    if (!NewsDialogActivity.isShowing() && NewsDialogActivity.canOpen()) {
+                    final boolean open = !NewsDialogActivity.isShowing() && NewsDialogActivity.canOpen();
+                    if (open) {
                         try {
                             final Intent i = new Intent(getContext(), BoardRankActivity.class);
                             i.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
@@ -490,6 +491,11 @@ public class PreviewView extends View {
                     StockApi.saveChartMode(getContext(), m);
                     invalidate();
                     if (modeListener != null) modeListener.run();
+                    return true;
+                }
+                // 双击命中的第一下（板块 / 迷你图）也要吃掉：不然这里会被当成「点了空白」切成全屏预览，
+                // 第二下落到全屏坐标系里就更点不中了
+                if (renderer.boardHitAt(rx, ry) || renderer.miniHitAt(rx, ry)) {
                     return true;
                 }
                 final int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();

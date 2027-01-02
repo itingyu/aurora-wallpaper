@@ -20,15 +20,21 @@ final class TtlCache<K, V> {
     }
 
     /**
-     * 这条缓存现在能不能直接用（写入时间 {@code at} 就是这一份数据的更新时间）：
-     * - 交易时段：写入时间 + TTL 还没到（at + ttl > now）→ 用；过了就重抓。
-     * - 闭市：必须是最近一次收盘（15:00）之后写入的 → 用；收盘前抓的是盘中数据，得重抓一次收盘后的。
+     * 一份数据（更新时间 {@code at}）现在还算不算新鲜 —— 所有缓存都走这一个口径：
+     * 内存里的 TtlCache、落盘的 <key>_at（StockApi.cacheAt）、快照里带的时间戳。
+     * - 交易时段：at + TTL 还没到（at + ttl > now）→ 用；过了就重抓。
+     * - 闭市：at 必须是最近一次收盘（15:00）之后写的 → 用；收盘前抓的是盘中数据，得重抓一次收盘后的。
      */
-    static boolean fresh(Entry<?> e, long ttlMs) {
-        if (e == null) return false;
+    static boolean freshAt(long at, long ttlMs) {
+        if (at <= 0L) return false;
         final long now = System.currentTimeMillis();
-        if (StockCalendar.isTradingSession()) return now - e.at < ttlMs;
-        return e.at >= StockCalendar.lastCloseMs();
+        if (StockCalendar.isTradingSession()) return now - at < ttlMs;
+        return at >= StockCalendar.lastCloseMs();
+    }
+
+    /** 同 freshAt，直接吃一条 Entry。 */
+    static boolean fresh(Entry<?> e, long ttlMs) {
+        return e != null && freshAt(e.at, ttlMs);
     }
 
     private final HashMap<K, Entry<V>> map = new HashMap<K, Entry<V>>();

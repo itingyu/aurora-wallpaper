@@ -439,7 +439,7 @@ final class AuroraNews {
     private static final float H_NORM_FS = 0.92f;
     /** score=3 标题前的红色标记（括号也算在文字里，随字号缩放）。 */
     private static final String PREF_IMP3 = "（重要）";
-    private static final float H_PAGER_BTN_FS = 0.0230f; // 资讯模式：翻页按钮「上一页 x/N 下一页」字号（比表头小）
+    private static final float H_PAGER_BTN_FS = 0.0275f; // 资讯模式：重要区翻页行「上一页 x/N 下一页」字号
     private static final int H_HOT_PER_PAGE = 10;      // 已停用的热榜页：一页 10 条（单列）
     private NewsPageLayout hlNews = null, hlHot = null; // 本帧两块排版（layoutHiddenFrame() 算好）
     float hPanelTop = 0f, hPanelBottom = 0f;    // 资讯模式底板上下沿
@@ -861,8 +861,12 @@ final class AuroraNews {
 
     private int hNewsMaxLines() {
         final Box panel = normalPanel();
-        final float avail = panel.height() - r.w * H_PAGER_UP - r.w * H_PAGER_DOWN - r.w * 0.004f;
-        return Math.max(1, (int) (avail / (r.w * H_LINE_H)));
+        // 页码挪到版心下沿那一行后，要闻一直排到面板下沿：首行基线在 blockTop 下 1.05 字号，
+        // 字的脚再占 0.24 字号，剩下每行 H_LINE_H
+        final float txPx = r.w * H_NEWS_TX * H_NORM_FS;
+        final float used = r.w * H_PAGER_UP + txPx * 1.29f + r.w * 0.004f;
+        final int lines = (int) Math.floor((panel.height() - used) / (r.w * H_LINE_H)) + 1;
+        return Math.max(1, lines);
     }
 
     /** 要闻分页表：按折行后的实际行数把一页装满（内容 / 宽度变了才重算）。 */
@@ -1259,7 +1263,7 @@ final class AuroraNews {
             canvas.clipRect(ib.left, ib.top, ib.right, ib.bottom);
             drawHNewsLayout(canvas, hlImp, 1f, true);
             canvas.restoreToCount(sc);
-            drawHiddenPager(canvas, "重要", hlImp, hImpPage, hImpPages(), false, ib, true);
+            drawHiddenPager(canvas, "重要", hlImp, hImpPage, hImpPages(), false, ib, true, true);
         }
         if (hlNews != null) {
             final Box nb = normalPanel();
@@ -1267,13 +1271,13 @@ final class AuroraNews {
             canvas.clipRect(nb.left, nb.top, nb.right, nb.bottom);
             drawHNewsLayout(canvas, hlNews, 1f, true);
             canvas.restoreToCount(sc);
-            drawHiddenPager(canvas, "要闻", hlNews, hNewsPage, newsOnlyPages(), true, nb, false);
+            drawHiddenPager(canvas, "要闻", hlNews, hNewsPage, newsOnlyPages(), true, nb, false, false);
         }
     }
 
     /** 资讯模式的翻页行：左「要闻」标签 + 右「上一页 x/N 下一页」，并登记命中框。 */
     private void drawHiddenPager(Canvas canvas, String label, NewsPageLayout L, int page, int pages,
-                                 boolean withDate, Box panel, boolean isImp) {
+                                 boolean withDate, Box panel, boolean isImp, boolean bottomPager) {
         final float left = r.w * 0.045f;
         final float right = r.w * H_RIGHT;
         final float fs = r.w * H_PAGER_FS;
@@ -1293,7 +1297,7 @@ final class AuroraNews {
                 canvas.drawText(md + (td ? " 交易日" : " 休市"), left + lw + r.w * 0.014f, by, newsTimePaint);
             }
         }
-        if (pages <= 1) return;
+        if (!bottomPager || pages <= 1) return;
         // 翻页条：各自面板底部居中（字号比表头小一档）
         final float bfs = r.w * H_PAGER_BTN_FS;
         newsTimePaint.setTextSize(bfs);
@@ -1304,7 +1308,7 @@ final class AuroraNews {
         final float sp = r.w * 0.016f;
         final float total = wPrev + sp + wPg + sp + wNext;
         final float startX = (left + right) * 0.5f - total * 0.5f;
-        final float by2 = panel.bottom - r.w * 0.0100f;
+        final float by2 = panel.bottom - r.w * 0.0045f;   // 贴着面板下沿
         newsTimePaint.setTextAlign(Paint.Align.LEFT);
         newsTimePaint.setColor(0xF7FFFFFF);
         canvas.drawText(pPrev, startX, by2, newsTimePaint);
@@ -1423,10 +1427,8 @@ final class AuroraNews {
     }
 
     /**
-     * 资讯模式点条目 → 弹框看内容（不再需要双击）。第一次点击命中即弹框，
-     * 弹框里再点「打开原文」去浏览器。
+     * 资讯模式点条目 → 弹框看内容（双击才开，防误触），弹框里再点「打开原文」去浏览器。
      */
-    /** 双击判定窗口：同一条目在这个间隔内点第二下才弹框，单击只吞掉事件。 */
     private static final long H_DBL_TAP_MS = 450L;
     private NewsApi.Item lastTapItem = null;
     private long lastTapAt = 0L;
@@ -1437,10 +1439,7 @@ final class AuroraNews {
             return true;
         }
         final NewsApi.Item it = hiddenItemAt(x, y);
-        if (it == null) {
-            lastTapItem = null;
-            return false;
-        }
+        if (it == null) { lastTapItem = null; return false; }
         return dblTapItem(it);
     }
 
@@ -1471,7 +1470,25 @@ final class AuroraNews {
         return true;
     }
 
-    /** 资讯模式翻页命中：要闻各自一套按钮。 */
+    /** 底部翻页胶囊用：要闻区当前页（0 基）。 */
+    int hiddenNavIndex() {
+        return hNewsPage;
+    }
+
+    /** 底部翻页胶囊用：要闻区总页数。 */
+    int hiddenNavCount() {
+        return newsOnlyPages();
+    }
+
+    /** 底部翻页胶囊翻页（±1），翻动了返回 true。 */
+    boolean hiddenNavStep(int dir) {
+        final int np = newsOnlyPages();
+        if (np <= 1) return false;
+        hNewsPage = ((hNewsPage + dir) % np + np) % np;
+        hNewsStart = android.os.SystemClock.uptimeMillis();
+        return true;
+    }
+
     private boolean hiddenNewsTap(float x, float y) {
         final long now = android.os.SystemClock.uptimeMillis();
         final int ip = hImpPages();

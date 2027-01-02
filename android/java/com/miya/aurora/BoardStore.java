@@ -6,7 +6,7 @@ import java.util.List;
 /**
  * 最近一次抓到的板块榜（新浪全量：行业 49 / 概念 172）。
  * 壁纸（{@link MarketSync}）抓完就放进来，弹框（{@link BoardRankActivity}）直接读同一份 ——
- * 弹框打开只读内存/缓存，不再发网络请求，也不再和壁纸上的前 3 条对不上。
+ * 弹框打开只读内存/缓存，不再发网络请求，也不再和壁纸上的 6 条对不上。
  */
 final class BoardStore {
 
@@ -39,7 +39,7 @@ final class BoardStore {
         return concept ? conceptsAt : sectorsAt;
     }
 
-    /** 壁纸只画前 5 条（BlockBoards 两行：上 3 下 2）。 */
+    /** 壁纸只画前 6 条（BlockBoards 两行三列：上 3 下 3）。 */
     static List<StockApi.Sector> top(List<StockApi.Sector> list, int n) {
         if (list == null || list.size() <= n) return list;
         return new ArrayList<StockApi.Sector>(list.subList(0, n));

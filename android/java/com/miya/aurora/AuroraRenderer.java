@@ -95,7 +95,9 @@ public class AuroraRenderer {
     private final int[] bandCol = new int[3];
 
     // Shanghai Composite intraday line (null = hidden)
-    int brUp = -1, brFlat = 0, brDown = 0, brLimitUp = 0, brLimitDown = 0;
+    int brUp = -1, brFlat = 0, brDown = 0;
+    /** 板块 / 概念 / 情绪 这三份数据的更新时间（判断缓存还能不能用的唯一依据，跟着快照走）。 */
+    long brAt = 0L, secAt = 0L, conAt = 0L;
     float[] trend = null;
     float trendPct = 0f;
     /** 新交易日 09:10 起、当日数据还没到时：分时/统计先不显示（避免拿上一交易日的充数） */
@@ -154,6 +156,8 @@ public class AuroraRenderer {
     final Page hiddenPage = new HiddenPage(this);
     // 翻页箭头命中框（drawPageNav 里更新；-- 表示没画）
     private float pgPrevL, pgPrevR, pgNextL, pgNextR, pgTop, pgBot;
+    /** 翻页胶囊的左右边（drawPageNav 更新；0 = 没画）。四个按钮排在它两侧，跟着它定位。 */
+    private float pgPillL, pgPillR;
 
 
 
@@ -199,6 +203,8 @@ public class AuroraRenderer {
 
     /** 按下：资讯条目 / 个股新闻行 的按压反馈（背景加深），返回是否命中。 */
     public boolean pressDown(float x, float y) {
+        if (sceneActive()) { x = (x - sceneTx) / sceneS; y = (y - sceneTy) / sceneS; }
+        else { x -= parX; y -= parY; }
         return news.pressAt(x, y) || news.pressStockAt(x, y);
     }
 
@@ -211,10 +217,6 @@ public class AuroraRenderer {
         return news.newsTap(x, y);
     }
 
-    private long boardTapMs = 0L;
-    private int boardTapKind = 0;
-
-    /** 画某只自选的迷你图到给定矩形（个股卡片和双击放大弹框共用）；fs 是字号缩放。 */
     /** 弹框放大图的横轴时间刻度（卡片上不画）：分时 5 档固定时刻；K 线用日期的 MM-DD。 */
     private void drawMiniTimeAxis(Canvas canvas, int idx, float x, float top, float mw, float mh) {
         final Paint tx = txt;
@@ -331,6 +333,8 @@ public class AuroraRenderer {
     /** 双击个股页（行情第 2 页）某张卡的迷你图 → 返回卡序号，否则 -1。 */
     public int stockMiniTap(float x, float y) {
         if (uiMode == 3 || marketPager.index() != 1 || watchList == null) return -1;
+        if (sceneActive()) { x = (x - sceneTx) / sceneS; y = (y - sceneTy) / sceneS; }
+        else { x -= parX; y -= parY; }
         final int n = Math.min(watchList.length, Layouts.CARD_MAX);
         final Box[] cards = Layouts.watchCards(w, h, Layouts.CARD_MAX);
         if (cards == null || n <= 0) return -1;
@@ -371,9 +375,14 @@ public class AuroraRenderer {
         return sb.toString();
     }
 
+    private long boardTapMs = 0L;
+    private int boardTapKind = 0;
+
     /** 双击行业板块(1)/概念板块(2) → 返回 1/2，否则 0。仅行情第 1 页有效。 */
     public int boardTap(float x, float y) {
         if (uiMode == 3 || marketPager.index() != 0) return 0;
+        if (sceneActive()) { x = (x - sceneTx) / sceneS; y = (y - sceneTy) / sceneS; }
+        else { x -= parX; y -= parY; }
         final int kind = homePage.boardHit(x, y);
         if (kind == 0) {
             boardTapKind = 0;
@@ -388,6 +397,29 @@ public class AuroraRenderer {
         boardTapKind = kind;
         boardTapMs = now;
         return 0;
+    }
+
+    /** 这个点是不是落在行业 / 概念块里（不管是不是双击的第一下）。预览用它避免把「第一下」当成点空白。 */
+    public boolean boardHitAt(float x, float y) {
+        if (uiMode == 3 || marketPager.index() != 0) return false;
+        if (sceneActive()) { x = (x - sceneTx) / sceneS; y = (y - sceneTy) / sceneS; }
+        else { x -= parX; y -= parY; }
+        return homePage.boardHit(x, y) != 0;
+    }
+
+    /** 这个点是不是落在某张自选卡的迷你图里（同上，双击的第一下也别当成点空白）。 */
+    public boolean miniHitAt(float x, float y) {
+        if (uiMode == 3 || marketPager.index() != 1 || watchList == null) return false;
+        if (sceneActive()) { x = (x - sceneTx) / sceneS; y = (y - sceneTy) / sceneS; }
+        else { x -= parX; y -= parY; }
+        final int n = Math.min(watchList.length, Layouts.CARD_MAX);
+        final Box[] cards = Layouts.watchCards(w, h, Layouts.CARD_MAX);
+        if (cards == null || n <= 0) return false;
+        for (int i = 0; i < n; i++) {
+            final Box mr = WatchCard.miniRect(cards[i], w);
+            if (x >= mr.left && x <= mr.right && y >= mr.top && y <= mr.bottom) return true;
+        }
+        return false;
     }
 
     /** 资讯模式点要闻条目 → 弹框看内容；由壁纸服务 / App 预览各自注入实现。 */
@@ -503,10 +535,16 @@ public class AuroraRenderer {
     }
 
     /** Intraday minute prices to draw as a line; pass null to hide the chart. */
-    /** Market breadth: 涨/平/跌家数 + 涨停/跌停; pass up<0 to clear. */
-    public void setBreadth(int up, int flat, int down, int limitUp, int limitDown) {
+    /** Market breadth 涨/平/跌家数；pass up<0 to clear. */
+    public void setBreadth(int up, int flat, int down) {
+        setBreadth(up, flat, down, System.currentTimeMillis());
+    }
+
+    /** 同上，带上这份情绪的更新时间（来自缓存时间戳）。 */
+    public void setBreadth(int up, int flat, int down, long at) {
         sceneDirty = true;
-        brUp = up; brFlat = flat; brDown = down; brLimitUp = limitUp; brLimitDown = limitDown;
+        brUp = up; brFlat = flat; brDown = down;
+        brAt = at;
     }
 
     /** 模式只有两态：0 行情（两页）/ 3 资讯（行情全关，只留背景、按钮与要闻）。旧值 1/2 归一到行情。 */
@@ -936,7 +974,12 @@ public class AuroraRenderer {
 
     /** Hot industry sectors drawn as one line below the index grid. */
     public void setSectors(java.util.List<StockApi.Sector> list) {
+        setSectors(list, System.currentTimeMillis());
+    }
+
+    public void setSectors(java.util.List<StockApi.Sector> list, long at) {
         sceneDirty = true;
+        secAt = at;
         final StockApi.Sector[] arr = list == null ? null : list.toArray(new StockApi.Sector[0]);
         final String sig = boardSig(arr);
         if (arr != null && arr.length > 0) {
@@ -951,7 +994,12 @@ public class AuroraRenderer {
 
     /** Hot concept boards drawn as a second line below the sector line. */
     public void setConcepts(java.util.List<StockApi.Sector> list) {
+        setConcepts(list, System.currentTimeMillis());
+    }
+
+    public void setConcepts(java.util.List<StockApi.Sector> list, long at) {
         sceneDirty = true;
+        conAt = at;
         final StockApi.Sector[] arr = list == null ? null : list.toArray(new StockApi.Sector[0]);
         final String sig = boardSig(arr);
         if (arr != null && arr.length > 0) {
@@ -1500,6 +1548,7 @@ public class AuroraRenderer {
             }
             setSceneFilters(sc);
             hiddenPage.draw(canvas);
+            drawNavPill(canvas, news.hiddenNavIndex(), news.hiddenNavCount());
             drawButtons(canvas);
             setSceneFilters(false);
             if (sc) canvas.restore();
@@ -1578,9 +1627,17 @@ public class AuroraRenderer {
 
     /** 版心底部中央的翻页条「‹ 1 / 2 ›」；箭头命中框比字大一圈，好点。 */
     private void drawPageNav(Canvas canvas) {
-        final int pages = marketPager.count();
+        drawNavPill(canvas, marketPager.index(), marketPager.count());
+    }
+
+    /**
+     * 底部翻页胶囊「‹ cur / pages ›」：行情两页和资讯模式的要闻区共用，位置就是版心下方那一行。
+     * 命中框写入 pgPrev* / pgNext* / pgTop..pgBot，pgPillL/R 给按钮行定位。
+     */
+    private void drawNavPill(Canvas canvas, int index, int pages) {
         if (pages <= 1) {
             pgPrevL = pgPrevR = pgNextL = pgNextR = pgTop = pgBot = 0f;
+            pgPillL = pgPillR = 0f;
             return;
         }
         final Box nav = Layouts.navRow(w, h);
@@ -1588,8 +1645,9 @@ public class AuroraRenderer {
         txt.setTextSize(w * 0.0265f);
         txt.setTextAlign(Paint.Align.CENTER);
         final float cx = w * 0.5f;
-        final String cur = (marketPager.index() + 1) + " / " + pages;
-        final float curW = txt.measureText(cur);
+        final String cur = (index + 1) + " / " + pages;
+        // 宽度固定按「两位数 / 两位数」量：行情「1 / 2」和资讯「1 / 23」同宽，两边按钮的位置才不跟着页数变
+        final float curW = txt.measureText("88 / 88");
         // 胶囊底：半透明亮底 + 细描边，压在极光背景上也能看见
         final float pillH = w * 0.040f;
         final float pillW = curW + w * 0.150f;
@@ -1614,17 +1672,21 @@ public class AuroraRenderer {
         txt.setColor(0xFF7FE7FF);
         canvas.drawText(cur, cx, base, txt);
         txt.setFakeBoldText(false);
-        pgTop = nav.top - w * 0.014f;
-        pgBot = nav.bottom + w * 0.002f;
-        pgPrevL = cx - w * 0.140f;
-        pgPrevR = cx - w * 0.008f;
-        pgNextL = cx + w * 0.008f;
-        pgNextR = cx + w * 0.140f;
+        // 命中框收在胶囊里：两侧还排着四个按钮，命中区不能伸到它们头上
+        pgPillL = pillL;
+        pgPillR = pillR;
+        pgTop = pillT - w * 0.006f;
+        pgBot = pillB + w * 0.006f;
+        pgPrevL = pillL;
+        pgPrevR = cx - w * 0.006f;
+        pgNextL = cx + w * 0.006f;
+        pgNextR = pillR;
         txt.setTextAlign(Paint.Align.LEFT);
     }
 
     /** 手动翻页（+1 下一页 / -1 上一页）：翻过一次就停一轮自动轮播。 */
     public void flipPage(int dir) {
+        if (uiMode == 3) { news.hiddenNavStep(dir); return; }
         final int before = marketPager.index();
         marketPager.step(dir, nowMs());
         if (marketPager.index() != before) pageSwitchPending = true;
@@ -1633,7 +1695,7 @@ public class AuroraRenderer {
 
     /** 点翻页箭头：0 没命中 / -1 上一页 / +1 下一页。 */
     public int hitPageArrow(float x, float y) {
-        if (uiMode == 3 || marketPager.count() <= 1) return 0;
+        if (uiMode != 3 && marketPager.count() <= 1) return 0;
         if (sceneActive()) { x = (x - sceneTx) / sceneS; y = (y - sceneTy) / sceneS; }
         else { x -= parX; y -= parY; }
         if (pgBot <= pgTop) return 0;
@@ -1645,6 +1707,7 @@ public class AuroraRenderer {
 
     /**
      * 当前画面缺不缺数据（缺了调用方就该补一轮，闭市也补）。
+     * 「缺」= 没有数据 或 数据不新鲜（更新时间按 TtlCache.freshAt 判：交易时段看 TTL、闭市看是不是收盘后抓的）。
      * 大盘页：上证报价 / 主图（当前图表模式）/ 指数格 / 板块 / 情绪 / 简版报价。
      * 个股页：上证报价 / 指数格 / 板块 / 情绪 / 完整报价 / 当前图表模式那一种迷你图（分时不拉K线，反之亦然）。
      */
@@ -1656,11 +1719,13 @@ public class AuroraRenderer {
         if (stats == null || stats.length < 2 || stats[0].contains("--") || stats[0].length() == 0) return true;
         // ---- 指数格：深成 / 创业 / 道指 / 纳指 / 标普（上证在 indexLive） ----
         if (BlockIndices.missingCells(indexGrid, indexLive)) return true;
-        // ---- 行业板块 / 概念板块 ----
-        if (sectorList == null || sectorList.length == 0) return true;
-        if (conceptList == null || conceptList.length == 0) return true;
-        // ---- 涨跌情绪（涨跌家数 / 涨停跌停 / 分布条） ----
-        if (brUp < 0) return true;
+        // ---- 行业板块 / 概念板块 / 情绪：有值还不够，更新时间不新鲜也算缺 ----
+        if (sectorList == null || sectorList.length == 0
+                || !TtlCache.freshAt(secAt, StockApi.TTL_SLOW)) return true;
+        if (conceptList == null || conceptList.length == 0
+                || !TtlCache.freshAt(conAt, StockApi.TTL_SLOW)) return true;
+        // 情绪按更新时间判断新不新鲜（涨跌家数被限流时只有涨停/跌停，也算取过一轮）
+        if (!TtlCache.freshAt(brAt, StockApi.TTL_SLOW)) return true;
         if (onWatchPage()) {
             // ---- 个股页：完整报价 + 当前图表模式那一种迷你图（分时→走势，其余→K线） ----
             if (!hasAll(watchList, watchIds)) return true;      // 自选里有票但报价还没到手
@@ -1725,41 +1790,55 @@ public class AuroraRenderer {
     }
 
     /** 三个并排小按钮（背景 / 图表模式 / ＋自选），右对齐，宽度贴合文字。 */
+    /**
+     * 四个胶囊按钮，和翻页胶囊排在同一行：左边两个（模式、背景图），右边两个（图表、加自选）。
+     * 位置跟着翻页胶囊走（行情两页才会画它），资讯模式不画翻页胶囊，只留「讯」「图」在原槽位，
+     * 这样切模式时模式按钮不会在手指下跑位。
+     */
+    /**
+     * 四个胶囊按钮，和翻页胶囊排在同一行：左边两个（行/讯、图），右边两个（图表、选）。
+     * 四颗等宽等高，尺寸、底色、描边、字效都照搬翻页胶囊（pillH / 0x8C0A1420 / 0xB37FE7FF / 粗体青字）。
+     */
     private void drawButtons(Canvas canvas) {
-        // 圆按钮竖排在屏幕右侧边缘下方（右下角侧边），避开设在 0.955w 的内容右边界
-        // 位置/大小按「屏幕坐标」定，再换算回场景坐标：场景缩放时按钮不漂移，四个按钮各自固定
-        final boolean scn = sceneActive();
-        final float inv = scn ? (1f / sceneS) : 1f;
-        final float d = (uiMode == 3 ? 0.0195f : 0.0230f) * h * inv;
-        final float step = d + 0.0090f * h * inv;      // 竖排相邻按钮圆心距
-        final float cxS = w * (uiMode == 3 ? 0.9760f : 0.9705f);
-        final float cyBottomS = 0.5f * h + 1.5f * step;  // 竖排中心落在屏幕高度中部
-        final float cx = scn ? (cxS - sceneTx) / sceneS : cxS;
-        final float cyBottom = scn ? (cyBottomS - sceneTy) / sceneS : cyBottomS;
-        final float yAdd = cyBottom;
-        final float yMd = cyBottom - step;
-        final float yBg = cyBottom - 2f * step;
-        final float yKmp = cyBottom - 3f * step;
-        final float x1 = cx - d * 0.5f, x2 = cx + d * 0.5f;
-        txt.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        txt.setTextSize(w * (uiMode == 3 ? 0.0185f : 0.0210f) * inv);
-        txt.setColor(0xF2FFFFFF);
-        txt.setShadowLayer(sceneActive() ? Math.max(2.2f, w * 0.0035f) : 0f, 0f, sceneActive() ? Math.max(1.2f, w * 0.0012f) : 0f, sceneShadowCol);
-        txt.setTextAlign(Paint.Align.CENTER);
+        final boolean info = uiMode == 3;
+        final Box nav = Layouts.navRow(w, h);
+        final float cy = nav.centerY();
+        final float pillH = w * 0.040f;                 // 与翻页胶囊同高
+        final float pillW = w * 0.098f;                 // 四颗同宽（量「分时」两字 + 留白）
+        final float top = cy - pillH * 0.5f, bot = cy + pillH * 0.5f;
+        final float gapOuter = w * 0.022f;              // 与翻页胶囊的缝
+        final float gapInner = w * 0.016f;              // 同侧两颗之间的缝
 
-        final String bgTxt = "图";
-        final String mdTxt = ChartKind.of(chartMode).btn;
-        final String addTxt = "选";
-        final String kmpTxt = uiMode == 3 ? "讯" : "行";
+        // 左簇右边界 / 右簇左边界：夹着翻页胶囊（没有胶囊时整排居中）
+        float leftEdge, rightEdge;
+        if (pgPillR > pgPillL) {
+            leftEdge = pgPillL - gapOuter;
+            rightEdge = pgPillR + gapOuter;
+        } else {
+            final float lw = 2f * pillW + gapInner;
+            final float rw = info ? 0f : 2f * pillW + gapInner;
+            final float start = w * 0.5f - (lw + 2f * gapOuter + rw) * 0.5f;
+            leftEdge = start + lw;
+            rightEdge = leftEdge + 2f * gapOuter;
+        }
+        final float bgR = leftEdge, bgL = bgR - pillW;
+        final float kmpR = bgL - gapInner, kmpL = kmpR - pillW;
+        final float mdL = rightEdge, mdR = mdL + pillW;
+        final float addL = mdR + gapInner, addR = addL + pillW;
 
-        btnX1 = x1; btnX2 = x2; btnY1 = yAdd - d * 0.5f; btnY2 = yAdd + d * 0.5f;   // 选（最下）
-        btnMX1 = x1; btnMX2 = x2; btnMY1 = yMd - d * 0.5f; btnMY2 = yMd + d * 0.5f;  // 分时/日/周/五
-        btnBX1 = x1; btnBX2 = x2; btnBY1 = yBg - d * 0.5f; btnBY2 = yBg + d * 0.5f;  // 图
-        btnKX1 = x1; btnKX2 = x2; btnKY1 = yKmp - d * 0.5f; btnKY2 = yKmp + d * 0.5f; // 全/简/极/隐（最上）
-        btnDX1 = 0f; btnDX2 = 0f; btnDY1 = 0f; btnDY2 = 0f;
+        btnKX1 = kmpL; btnKX2 = kmpR; btnKY1 = top; btnKY2 = bot;      // 行/讯
+        btnBX1 = bgL; btnBX2 = bgR; btnBY1 = top; btnBY2 = bot;        // 图
+        if (info) {                                                    // 资讯模式：右侧两个收起
+            btnMX1 = btnMX2 = btnX1 = btnX2 = 0f;
+            btnMY1 = btnMY2 = btnY1 = btnY2 = 0f;
+        } else {
+            btnMX1 = mdL; btnMX2 = mdR; btnMY1 = top; btnMY2 = bot;    // 分时/日K/周K/五日
+            btnX1 = addL; btnX2 = addR; btnY1 = top; btnY2 = bot;      // 选
+        }
+        btnDX1 = btnDX2 = btnDY1 = btnDY2 = 0f;
 
         // 「刷新」图标按钮：右上角，无底色，右边贴内容右界 0.955w —— 只有行情模式才有，资讯模式不画
-        if (uiMode != 3 && !StockApi.manualRefreshCoolingDown()) {
+        if (!info && !StockApi.manualRefreshCoolingDown()) {
             final float ir = 0.0058f * h;                       // 图标半径
             final float rcxv = 0.955f * w - 0.012f * w - ir;    // 离右边界留 0.012w 缝隙
             // 两种模式同一个位置：与版心第一块（行情=上证标题 / 资讯=要闻表头）垂直居中对齐
@@ -1777,21 +1856,24 @@ public class AuroraRenderer {
             btnRX1 = 0f; btnRX2 = 0f; btnRY1 = 0f; btnRY2 = 0f;
         }
 
-        final float rr = d * 0.5f;
-        if (uiMode == 3) {
-            // 资讯模式：行情按钮全收起，只留「讯」「图」两个
-            drawPill(canvas, btnKX1, btnKX2, btnKY1, btnKY2, rr, 0xD95B2E5C, kmpTxt);
-            drawPill(canvas, btnBX1, btnBX2, btnBY1, btnBY2, rr, 0xD98A2E6E, bgTxt);
-            btnMX1 = btnMX2 = btnMY1 = btnMY2 = 0f;
-            btnX1 = btnX2 = btnY1 = btnY2 = 0f;
-            txt.setTextAlign(Paint.Align.LEFT);
-            return;
+        // 字效照搬翻页胶囊：sans-serif 粗体、0.0265w、青色
+        txt.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        txt.setTextSize(w * 0.0265f);
+        txt.setFakeBoldText(true);
+        txt.setColor(0xFF7FE7FF);
+        Txt.shadow(txt, sceneActive(), w, sceneShadowCol);
+        txt.setTextAlign(Paint.Align.CENTER);
+        final String kmpTxt = info ? "讯" : "行";
+        final String bgTxt = "图";
+        final String addTxt = "选";
+        final float rr = pillH * 0.5f;
+        drawPill(canvas, kmpL, kmpR, top, bot, rr, kmpTxt);
+        drawPill(canvas, bgL, bgR, top, bot, rr, bgTxt);
+        if (!info) {
+            drawPill(canvas, mdL, mdR, top, bot, rr, ChartKind.of(chartMode).btn);
+            drawPill(canvas, addL, addR, top, bot, rr, addTxt);
         }
-        drawPill(canvas, btnKX1, btnKX2, btnKY1, btnKY2, rr, 0xD94A3A6A, kmpTxt);
-        drawPill(canvas, btnBX1, btnBX2, btnBY1, btnBY2, rr, 0xD98A2E6E, bgTxt);
-        drawPill(canvas, btnMX1, btnMX2, btnMY1, btnMY2, rr, 0xD92B5C8A, mdTxt);
-        drawPill(canvas, btnX1, btnX2, btnY1, btnY2, rr, 0xD91E7A62, addTxt);
-
+        txt.setFakeBoldText(false);
         txt.setTextAlign(Paint.Align.LEFT);
     }
 
@@ -1824,18 +1906,22 @@ public class AuroraRenderer {
 
     private final android.graphics.RectF refreshOval = new android.graphics.RectF();
 
-    private void drawPill(Canvas canvas, float x1, float x2, float y1, float y2, float r, int fill, String text) {
+    /** 行内胶囊（同 drawPageNav 的翻页胶囊）：深底 0x8C0A1420 + 青描边 0xB37FE7FF，字居中。 */
+    private void drawPill(Canvas canvas, float x1, float x2, float y1, float y2, float r, String text) {
         fl.setStyle(Paint.Style.FILL);
-        fl.setColor(fill);
+        fl.setColor(0x8C0A1420);
         canvas.drawRoundRect(x1, y1, x2, y2, r, r, fl);
-        ln.setStyle(Paint.Style.STROKE);
-        ln.setStrokeWidth(Math.max(1.5f, w * 0.0022f));
-        ln.setColor(0x59FFFFFF);
-        canvas.drawRoundRect(x1, y1, x2, y2, r, r, ln);
-        canvas.drawText(text, (x1 + x2) * 0.5f, (y1 + y2) * 0.5f + txt.getTextSize() * 0.36f, txt);
+        fl.setStyle(Paint.Style.STROKE);
+        fl.setStrokeWidth(w * 0.0020f);
+        fl.setColor(0xB37FE7FF);
+        canvas.drawRoundRect(x1, y1, x2, y2, r, r, fl);
+        fl.setStyle(Paint.Style.FILL);
+        final float base = (y1 + y2) * 0.5f
+                - (txt.getFontMetrics().ascent + txt.getFontMetrics().descent) * 0.5f;
+        canvas.drawText(text, (x1 + x2) * 0.5f, base, txt);
     }
 
-    /** 三个按钮在页坐标里的矩形（draw() 之后有效）：{bg, mode, watch}，每个 {x1,y1,x2,y2}。 */
+    /** 「图 / 图表 / 选」三颗胶囊在页坐标里的矩形（draw() 之后有效），每个 {x1,y1,x2,y2}。 */
     public float[][] getButtonRects() {
         return new float[][]{
                 {btnBX1, btnBY1, btnBX2, btnBY2},
@@ -1909,8 +1995,9 @@ public class AuroraRenderer {
         s.brUp = brUp;
         s.brFlat = brFlat;
         s.brDown = brDown;
-        s.brLimitUp = brLimitUp;
-        s.brLimitDown = brLimitDown;
+        s.brAt = brAt;
+        s.secAt = secAt;
+        s.conAt = conAt;
         s.at = System.currentTimeMillis();      // 快照更新时间（和缓存写入时间同一口径）
         s.indexGrid = indexGrid;
         s.indexLive = indexLive;
@@ -1949,12 +2036,11 @@ public class AuroraRenderer {
         preopenStale = s.preopenStale;
         if (s.stats != null) stats = s.stats;
         if (s.prevClose > 0f) prevClose = s.prevClose;
-        if (s.brUp >= 0) {
+        if (s.brUp >= 0 || s.brAt > 0L) {
             brUp = s.brUp;
-            brFlat = s.brFlat;
-            brDown = s.brDown;
-            brLimitUp = s.brLimitUp;
-            brLimitDown = s.brLimitDown;
+            brFlat = Math.max(0, s.brFlat);
+            brDown = Math.max(0, s.brDown);
+            if (s.brAt > 0L) brAt = s.brAt;
         }
         if (s.indexGrid != null) indexGrid = s.indexGrid;
         if (s.indexLive != null) {
@@ -1964,8 +2050,14 @@ public class AuroraRenderer {
                 headPct = (float) s.indexLive.pct;
             }
         }
-        if (s.sectorList != null) sectorList = s.sectorList;
-        if (s.conceptList != null) conceptList = s.conceptList;
+        if (s.sectorList != null) {
+            sectorList = s.sectorList;
+            if (s.secAt > 0L) secAt = s.secAt;
+        }
+        if (s.conceptList != null) {
+            conceptList = s.conceptList;
+            if (s.conAt > 0L) conAt = s.conAt;
+        }
         if (s.watchList != null) {
             watchList = s.watchList;
             watchSig = "";

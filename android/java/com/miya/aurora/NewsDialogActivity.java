@@ -55,7 +55,7 @@ public class NewsDialogActivity extends Activity {
         sShowing = on;
     }
 
-    /** 防连点：0.7s 内只允许开一个框（双击/多按不叠一堆弹框）。 */
+    /** 防连点：0.7s 内只允许开一个框（连按不叠一堆弹框）。 */
     private static long sLastOpenAt = 0L;
 
     static boolean canOpen() {

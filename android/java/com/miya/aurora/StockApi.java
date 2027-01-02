@@ -49,8 +49,40 @@ public final class StockApi {
         }
     }
 
+    /** 东财接口的浏览器化请求头（成对 K,V）：网页端请求都带这些，只给 UA 容易被当脚本。 */
+    private static final String[] EM_HEADERS = {
+            "Origin", "https://quote.eastmoney.com",
+            "Sec-Fetch-Dest", "empty",
+            "Sec-Fetch-Mode", "cors",
+            "Sec-Fetch-Site", "same-site",
+            "Accept", "*/*"
+    };
+
     public static final String KEY_WATCHLIST = "watchlist";
     public static final String KEY_CACHE = "stock_cache";
+
+    /** 落盘缓存的时间戳后缀：每个缓存 key 旁边存一份「最后一次更新时刻」，判断还能不能用就看它。 */
+    private static final String AT_SUFFIX = "_at";
+    /** 慢数据（行业 / 概念榜、市场情绪、分时兜底）的有效期：交易时段 5 分钟内算新鲜；闭市要求是收盘后抓的。 */
+    public static final long TTL_SLOW = 300000L;
+
+    private static SharedPreferences sp(Context c) {
+        return c.getSharedPreferences(AuroraWallpaperService.PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** 把值连更新时间一起落盘（key + key_at）。 */
+    static void spPutStamped(Context c, String key, String value) {
+        sp(c).edit().putString(key, value).putLong(key + AT_SUFFIX, System.currentTimeMillis()).apply();
+    }
+
+    /** 某个落盘缓存最后一次更新的时刻（0 = 没写过）。 */
+    public static long cacheAt(Context c, String key) {
+        try {
+            return sp(c).getLong(key + AT_SUFFIX, 0L);
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
 
     public static final class Quote {
         public String secid;   // sh600519
@@ -507,9 +539,9 @@ public final class StockApi {
     }
 
     public static void saveCache(Context context, List<Quote> quotes, long timeMs) {
-        context.getSharedPreferences(AuroraWallpaperService.PREFS, Context.MODE_PRIVATE)
-                .edit().putString(KEY_CACHE, encodeQuotes(quotes))
-                .putLong(KEY_CACHE + "_time", timeMs).apply();
+        sp(context).edit().putString(KEY_CACHE, encodeQuotes(quotes))
+                .putLong(KEY_CACHE + AT_SUFFIX, timeMs)
+                .remove(KEY_CACHE + "_time").apply();
     }
 
     public static List<Quote> loadCache(Context context) {
@@ -518,8 +550,8 @@ public final class StockApi {
     }
 
     public static long loadCacheTime(Context context) {
-        return context.getSharedPreferences(AuroraWallpaperService.PREFS, Context.MODE_PRIVATE)
-                .getLong(KEY_CACHE + "_time", 0L);
+        final long at = cacheAt(context, KEY_CACHE);
+        return at > 0L ? at : sp(context).getLong(KEY_CACHE + "_time", 0L);   // 旧版本的 _time 键
     }
 
     public static String fmtHands(double hands) {
@@ -851,8 +883,16 @@ public final class StockApi {
             WCHART_CACHE.pruneOlderThan(cutoff);
             BARS_CACHE.pruneOlderThan(cutoff);
             // 报价 SP 兜底缓存：太旧的别留着当「最新价」显示
-            final long ct = sp.getLong(KEY_CACHE + "_time", 0L);
-            if (ct > 0L && ct < cutoff) sp.edit().remove(KEY_CACHE).remove(KEY_CACHE + "_time").apply();
+            final long ct = loadCacheTime(c);
+            if (ct > 0L && ct < cutoff) {
+                sp.edit().remove(KEY_CACHE).remove(KEY_CACHE + AT_SUFFIX).remove(KEY_CACHE + "_time").apply();
+            }
+            // 板块 / 情绪 / 分时 的落盘缓存：更新时刻早于 cutoff 的清掉（值和 _at 一起）
+            final String[] slowKeys = { "breadth", "sectors6", "sectorsAll", "concepts6", "conceptsAll", "index_trend" };
+            for (int i = 0; i < slowKeys.length; i++) {
+                final long at = sp.getLong(slowKeys[i] + AT_SUFFIX, 0L);
+                if (at > 0L && at < cutoff) sp.edit().remove(slowKeys[i]).remove(slowKeys[i] + AT_SUFFIX).apply();
+            }
             // 早期板块旧 key（sectors / concepts，现已改成 *6 / *All）
             final SharedPreferences.Editor ed = sp.edit();
             boolean dirty = false;
@@ -1109,13 +1149,16 @@ public final class StockApi {
             if (sb.length() > 0) sb.append('\n');
             sb.append(sc.encode());
         }
-        ctx.getSharedPreferences(AuroraWallpaperService.PREFS, Context.MODE_PRIVATE)
-                .edit().putString(key, sb.toString()).apply();
+        spPutStamped(ctx, key, sb.toString());
+    }
+
+    /** 这份板块缓存的更新时间（弹框/界面判断还新不新鲜）。 */
+    public static long loadSectorsAt(Context ctx, String key) {
+        return cacheAt(ctx, key);
     }
 
     public static List<Sector> loadSectors(Context ctx, String key) {
-        String s = ctx.getSharedPreferences(AuroraWallpaperService.PREFS, Context.MODE_PRIVATE)
-                .getString(key, "");
+        String s = sp(ctx).getString(key, "");
         List<Sector> out = new ArrayList<Sector>();
         if (s == null || s.isEmpty()) return out;
         for (String line : s.split("\n")) {
@@ -1125,9 +1168,9 @@ public final class StockApi {
         return out;
     }
 
-    /** 市场情绪：涨/平/跌家数（东财指数 f104/f105/f106，沪深京合计）+ 涨停/跌停家数（东财涨跌停池 tc）。 */
+    /** 市场情绪：涨/平/跌家数（东财指数 f104/f105/f106，沪深京合计）。 */
     public static final class Breadth {
-        public int total, up, flat, down, limitUp, limitDown;
+        public int total, up, flat, down;
         public long at;
     }
 
@@ -1143,74 +1186,52 @@ public final class StockApi {
     }
 
     private static Breadth fetchBreadthInner() throws Exception {
-        // 涨/平/跌家数：东财指数行情的 f104(涨)/f105(跌)/f106(平)，沪深京三个指数相加（不再用乐咕网页，那边要登录）
-        String body = httpGetText(
-                "http://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&secids=1.000001,0.399001,0.899050&fields=f104,f105,f106",
-                "http://quote.eastmoney.com/", false);
-        JSONObject o = new JSONObject(body);
-        JSONObject data = o.optJSONObject("data");
-        JSONArray diff = data == null ? null : data.optJSONArray("diff");
+        // 涨/平/跌家数：东财指数行情 f104(涨)/f105(跌)/f106(平)，沪深京三个指数相加。
+        // 唯一来源，单次请求；被限流/断开就返回 null（不取涨停跌停池，也不做多次请求的备用源）。
+        final String body = httpGetText(
+                "https://push2.eastmoney.com/api/qt/ulist.np/get?ut=" + EM_UT
+                        + "&fltt=2&invt=2&deflt=1&pn=1&pz=20&po=1&np=1"
+                        + "&secids=1.000001,0.399001,0.899050&fields=f104,f105,f106",
+                "https://quote.eastmoney.com/", false, EM_HEADERS);
+        final JSONObject o = new JSONObject(body);
+        final JSONObject data = o.optJSONObject("data");
+        final JSONArray diff = data == null ? null : data.optJSONArray("diff");
         if (diff == null || diff.length() == 0) return null;
         int up = 0, down = 0, flat = 0;
         for (int i = 0; i < diff.length(); i++) {
-            JSONObject q = diff.optJSONObject(i);
+            final JSONObject q = diff.optJSONObject(i);
             if (q == null) continue;
             up += q.optInt("f104");
             down += q.optInt("f105");
             flat += q.optInt("f106");
         }
         if (up <= 0 && down <= 0) return null;
-        Breadth br = new Breadth();
+        final Breadth br = new Breadth();
         br.up = up;
         br.down = down;
         br.flat = flat;
         br.total = up + down + flat;
-        // 涨停 / 跌停家数：东财涨跌停池的 tc（只要 1 条，取总数）
-        br.limitUp = fetchLimitCount(true);
-        br.limitDown = fetchLimitCount(false);
         br.at = System.currentTimeMillis();
         return br;
     }
 
-    /** 涨停池 / 跌停池当日家数（tc）；失败返回 -1。 */
-    private static int fetchLimitCount(boolean up) {
-        try {
-            final String d = new java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
-                    .format(new java.util.Date());
-            final String api = up
-                    ? "getTopicZTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=1&sort=fbt:asc"
-                    : "getTopicDTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=1&sort=fund:asc";
-            String body = httpGetText("https://push2ex.eastmoney.com/" + api + "&date=" + d,
-                    "https://quote.eastmoney.com/", false);
-            JSONObject o = new JSONObject(body);
-            JSONObject data = o.optJSONObject("data");
-            if (data == null) return -1;
-            return data.optInt("tc", -1);
-        } catch (Exception e) {
-            return -1;
-        }
-    }
-
     public static void saveBreadth(Context ctx, Breadth br) {
         if (br == null) return;
-        ctx.getSharedPreferences(AuroraWallpaperService.PREFS, Context.MODE_PRIVATE)
-                .edit().putString("breadth", breadthLine(br, true)).apply();
+        spPutStamped(ctx, "breadth", breadthLine(br, true));
     }
 
     public static Breadth loadBreadth(Context ctx) {
-        String s = ctx.getSharedPreferences(AuroraWallpaperService.PREFS, Context.MODE_PRIVATE)
-                .getString("breadth", "");
+        String s = sp(ctx).getString("breadth", "");
         if (s == null || s.isEmpty()) return null;
         String[] f = s.split(",");
-        if (f.length < 6) return null;
+        if (f.length < 4) return null;
         try {
             Breadth br = new Breadth();
             br.total = Integer.parseInt(f[0]);
             br.up = Integer.parseInt(f[1]);
             br.flat = Integer.parseInt(f[2]);
             br.down = Integer.parseInt(f[3]);
-            br.limitUp = Integer.parseInt(f[4]);
-            br.limitDown = Integer.parseInt(f[5]);
+            br.at = cacheAt(ctx, "breadth");       // 这份缓存是什么时候写的
             return br;
         } catch (Exception e) {
             return null;
@@ -1220,12 +1241,26 @@ public final class StockApi {
     private static String breadthLine(Breadth br, boolean withDist) {
         StringBuilder sb = new StringBuilder();
         sb.append(br.total).append(',').append(br.up).append(',').append(br.flat).append(',')
-                .append(br.down).append(',').append(br.limitUp).append(',').append(br.limitDown);
+                .append(br.down);
         return sb.toString();
     }
 
 
-    // ---- 上证分时落盘缓存（接口失败时兜底读上一帧） ----
+    // ---- 上证分时落盘缓存（接口失败时兜底读上一帧；同样带更新时间） ----
+
+    public static void saveIndexTrend(Context context, float[] prices) {
+        if (prices == null || prices.length == 0) return;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < prices.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(prices[i]);
+        }
+        spPutStamped(context, "index_trend", sb.toString());
+    }
+
+    public static long loadIndexTrendAt(Context context) {
+        return cacheAt(context, "index_trend");
+    }
 
     public static float[] loadIndexTrend(Context context) {
         String s = context.getSharedPreferences(AuroraWallpaperService.PREFS, Context.MODE_PRIVATE)
